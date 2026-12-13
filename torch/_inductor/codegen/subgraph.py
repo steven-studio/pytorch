@@ -585,10 +585,6 @@ class SubgraphTemplate(KernelTemplate):
         """Generate a descriptive name for a decomposition variant with its parameters."""
         import re
 
-        base_name = decomp.__name__
-        if not kwargs:
-            return base_name
-
         def sanitize_value(v: object) -> str:
             """Convert a value to a valid Python identifier component."""
             s = str(v)
@@ -598,6 +594,11 @@ class SubgraphTemplate(KernelTemplate):
             if s and s[0].isdigit():
                 s = "_" + s
             return s
+
+        # The name ends up in generated code, and e.g. lambdas are named "<lambda>"
+        base_name = sanitize_value(decomp.__name__)
+        if not kwargs:
+            return base_name
 
         param_suffix = "_".join(
             f"{k}_{sanitize_value(v)}" for k, v in sorted(kwargs.items())

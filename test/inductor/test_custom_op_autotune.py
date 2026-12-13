@@ -599,6 +599,44 @@ class TestCustomOpAutoTune(TestCase):
             print("[Dynamic] No dispatch logic found (unexpected for dynamic shapes)")
         self.assertTrue(dispatch_dynamic, "Dynamic shapes should have dispatch logic")
 
+    def test_lambda_decomposition_is_benchmarked(self):
+        """A lambda decomposition must produce valid generated code and get timed."""
+        from torch._inductor.codegen.subgraph import SubgraphChoiceCaller
+        from torch._inductor.select_algorithm import (
+            add_feedback_saver,
+            clear_feedback_savers,
+        )
+
+        test_op_name = f"test_lib::lambda_decomp_{id(self)}"
+
+        @torch.library.custom_op(test_op_name, mutates_args=())
+        def scale_add_op(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+            return x * 2 + y
+
+        @scale_add_op.register_fake
+        def _(x: torch.Tensor, y: torch.Tensor):
+            return torch.empty_like(x)
+
+        register_custom_op_autotuning(
+            scale_add_op, configs=[CustomOpConfig(lambda x, y: x * 2 + y)]
+        )
+
+        subgraph_timings = []
+
+        def feedback_saver(timings, *args):
+            subgraph_timings.extend(
+                t for c, t in timings.items() if isinstance(c, SubgraphChoiceCaller)
+            )
+
+        add_feedback_saver(feedback_saver)
+        self.addCleanup(clear_feedback_savers)
+
+        x = torch.randn(64, 64, device=self.device, dtype=self.dtype)
+        y = torch.randn(64, 64, device=self.device, dtype=self.dtype)
+        self.assertEqual(torch.compile(scale_add_op)(x, y), x * 2 + y)
+        self.assertEqual(len(subgraph_timings), 1)
+        self.assertLess(subgraph_timings[0], float("inf"))
+
     @skipIfXpu
     def test_benchmark_with_cudagraphs_uses_cuda_graph_benchmarking(self):
         """Test that benchmark_with_cudagraphs flag causes CUDA graph benchmarking to be used."""
